@@ -31,6 +31,14 @@ own tools.
   lines first and anchor the Edit on text that occurs once. The tail of a
   truncated Read is not the end of the file; an append anchored on it lands
   mid-file.
+- The git root holds main checkouts only. A worktree goes in
+  `<git root>/_wt/<repo>/<name>`, never beside its repo and never inside it
+  (build and test globs would pick it up). Briefs, reports and cycle output go
+  in `<git root>/_briefs/<date>-<topic>/`, kept release builds in
+  `<git root>/_releases/<repo>/<version>/`. Move a worktree with
+  `git worktree move`, never a plain folder move. When the work is merged,
+  remove the worktree in the same session; one left behind is clutter the next
+  session has to audit.
 
 ## Windows shell
 - Know which shell the agent runs. Claude Code has two tools: Bash, which is

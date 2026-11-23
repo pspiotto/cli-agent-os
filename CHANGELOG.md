@@ -4,6 +4,10 @@ One line per promoted rule or behavior change: `- <date> | <machine> | <what cha
 Newest first. No person, project, host or employer names; those belong in the
 owner's overlay changelog.
 
+## 2026-11-22
+
+- 2026-11-22 | home server | RULES.md Files: the git root holds main checkouts only; worktrees go in `<git root>/_wt/<repo>/<name>` (moved with `git worktree move`, removed once merged), briefs and cycle output in `<git root>/_briefs/<date>-<topic>/`, kept release builds in `<git root>/_releases/<repo>/<version>/`. The git root on one machine had grown to 33 worktrees and about 40 brief folders sitting beside the repos.
+
 ## 2026-10-21
 
 - 2026-10-21 | home server | The shell-edit guard now covers Claude Code's PowerShell tool: a second PreToolUse entry in `settings.json` with matcher `PowerShell`. Until now only the Bash tool reached `no-shell-edits.js`, so a `Set-Content` through the PowerShell tool was never checked. Codex's `hooks.json` leaves the entry out (Codex reports its shell as Bash), so no re-trust is needed. Also: a `|` with no space on either side no longer counts as a PowerShell pipe, so `grep -E "a|Set-Content"` is no longer blocked. `no-shell-edits.test.js` 48/48; `install.test.ps1` 155 passed, 0 failed (4 new asserts failed before the `settings.json` entry).
