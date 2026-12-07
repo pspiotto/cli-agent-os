@@ -209,7 +209,9 @@ segment config is honoured.
 
 `install-banner.ps1` rewrites the `C:\GIT\cli-agent-os` literal in the two scripts
 it copies to whatever checkout it runs from, the same way `install.ps1` does for
-its `.md` files. Both the banner and the canary read the repo's `.git` for the
+its `.md` files. When `~/.claude/overlay.txt` names an overlay that is a git
+checkout, the literal points at the overlay instead, so the version shown is the
+owner's layer, not this engine's. Both the banner and the canary read the repo's `.git` for the
 version (`r<commit count> <date>`, red when origin/main is ahead), so without
 that rewrite a clone at another path silently shows no version at all. The
 banner line reads `agent-os loaded @ r116 Oct 01  |  <launch time>`. The art

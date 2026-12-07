@@ -117,6 +117,12 @@ try {
     Write-Text (Join-Path $claudeDir 'overlay.txt') ($ovDir + "`n")
     Run-Install
     Assert ((Read-Text (Join-Path $bannerDir 'art.txt')) -eq "OVERLAY ART`n") 'overlay art used when the overlay has one'
+    Assert (-not (Read-Text (Join-Path $bannerDir 'claude-os-banner.ps1')).Contains($ovDir)) 'overlay without .git does not take the version'
+    # An overlay that is a git checkout is the version the owner sees.
+    New-Item -ItemType Directory -Path (Join-Path $ovDir '.git') -Force | Out-Null
+    Run-Install
+    Assert ((Read-Text (Join-Path $bannerDir 'claude-os-banner.ps1')).Contains("'$ovDir'")) 'banner version reads the overlay checkout'
+    Assert ((Read-Text (Join-Path $bannerDir 'claude-os-statusline.js')).Contains($ovDir.Replace('\', '/'))) 'canary version reads the overlay checkout'
     Remove-Item -LiteralPath (Join-Path $claudeDir 'overlay.txt') -Force
     Run-Install
     Assert ((Read-Text (Join-Path $bannerDir 'art.txt')) -eq (Read-Text (Join-Path $here 'art.txt'))) 'repo art back without an overlay'

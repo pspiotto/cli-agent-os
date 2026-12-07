@@ -87,30 +87,42 @@ function Write-Text([string] $path, [string] $text) { [System.IO.File]::WriteAll
 
 # The repo names its own checkout as C:\GIT\cli-agent-os (the convention). The
 # banner and the status line read that path to find .git for the version
-# (r<count> <date>), so a clone anywhere else silently loses it. Rewrite both spellings to this
-# checkout on the way in, the same way install.ps1 does for its .md files.
+# (r<count> <date>), so a clone anywhere else silently loses it. Rewrite both spellings on the
+# way in, to the overlay checkout when one is saved, else to this one (Get-VersionRepo).
 $repoRoot = Split-Path -Parent $here
 $canonicalRepo = 'C:\GIT\cli-agent-os'
 
-# The owner's own art, if the saved overlay has one (same file install.ps1 reads).
-function Get-ArtSource {
+# The overlay saved in ~/.claude/overlay.txt (same file install.ps1 reads), or ''.
+function Get-OverlayDir {
     $ovFile = Join-Path $dest 'overlay.txt'
-    if (Test-Path -LiteralPath $ovFile) {
-        $ov = ([System.IO.File]::ReadAllText($ovFile)).Trim()
-        if ($ov) {
-            $ovArt = Join-Path $ov 'banner\art.txt'
-            if (Test-Path -LiteralPath $ovArt) { return $ovArt }
-        }
+    if (-not (Test-Path -LiteralPath $ovFile)) { return '' }
+    return ([System.IO.File]::ReadAllText($ovFile)).Trim()
+}
+# The owner's own art, if the saved overlay has one.
+function Get-ArtSource {
+    $ov = Get-OverlayDir
+    if ($ov) {
+        $ovArt = Join-Path $ov 'banner\art.txt'
+        if (Test-Path -LiteralPath $ovArt) { return $ovArt }
     }
     return (Join-Path $here 'art.txt')
 }
+# The checkout whose version the banner and status line show: the owner's
+# overlay when it is a git checkout (that is the layer the owner edits and
+# pushes), else this engine checkout.
+function Get-VersionRepo {
+    $ov = Get-OverlayDir
+    if ($ov -and (Test-Path -LiteralPath (Join-Path $ov '.git'))) { return $ov.TrimEnd('\', '/') }
+    return $repoRoot
+}
 function Localize-Text([string] $text) {
-    if ($repoRoot -eq $canonicalRepo) { return $text }
+    $versionRepo = Get-VersionRepo
+    if ($versionRepo -eq $canonicalRepo) { return $text }
     # Plain ordinal replaces, no regex: a '$' in a path must not become a
     # group reference. Both spellings, since the .ps1 uses backslashes and the
     # .js uses forward slashes.
-    $text = $text.Replace($canonicalRepo, $repoRoot)
-    return $text.Replace($canonicalRepo.Replace('\', '/'), $repoRoot.Replace('\', '/'))
+    $text = $text.Replace($canonicalRepo, $versionRepo)
+    return $text.Replace($canonicalRepo.Replace('\', '/'), $versionRepo.Replace('\', '/'))
 }
 function Test-Prop($obj, [string] $name) {
     if ($null -eq $obj) { return $false }
@@ -148,7 +160,7 @@ foreach ($name in @('art.txt', 'claude-os-banner.ps1', 'claude-os-statusline.js'
     }
 }
 $note = "files     : 3 copied to $bannerDir"
-if ($repoRoot -ne $canonicalRepo) { $note += "; repo path rewritten to $repoRoot" }
+if ((Get-VersionRepo) -ne $canonicalRepo) { $note += "; version repo set to $(Get-VersionRepo)" }
 if ($artSource -ne (Join-Path $here 'art.txt')) { $note += "; art from the overlay ($artSource)" }
 $summary.Add($note)
 
