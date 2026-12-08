@@ -322,6 +322,19 @@ function pctColor(v) {
   return green;
 }
 
+// Auto-compact window from ~/.claude/settings.json: the per-model entry that
+// /autocompact writes, else the global one. Null when unset or unreadable.
+// shortcut: user settings only; project or local settings overrides are not read.
+function autoCompactWindow(modelId) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
+    const id = modelId.replace(/\[.*\]$/, '');
+    return num(get(s, ['modelSettings', id, 'autoCompactWindow'])) || num(s.autoCompactWindow) || null;
+  } catch (err) {
+    return null;
+  }
+}
+
 function pct(v) {
   const n = num(v);
   return (n === null ? 0 : Math.round(n)) + '%';
@@ -527,11 +540,19 @@ if (!tail) {
   }
 
   if (cfg.context) {
-    const used = get(input, ['context_window', 'used_percentage']);
+    let used = get(input, ['context_window', 'used_percentage']);
     if (num(used) !== null) {
+      let left = get(input, ['context_window', 'remaining_percentage']);
+      let size = get(input, ['context_window', 'context_window_size']);
+      // The session JSON reports the model's full window; /autocompact writes a
+      // smaller one to settings.json, so rescale use against that.
+      const win = autoCompactWindow(str(get(input, ['model', 'id'])));
+      if (win && num(size) && win < num(size)) {
+        used = Math.min(100, (num(used) * num(size)) / win);
+        left = 100 - used;
+        size = win;
+      }
       const color = pctColor(used);
-      const left = get(input, ['context_window', 'remaining_percentage']);
-      const size = get(input, ['context_window', 'context_window_size']);
       segs.push(
         dim('ctx:') + color(pct(used)) + dim(' used ') + color(pct(left)) +
         dim(' left/' + fmtK(size))
