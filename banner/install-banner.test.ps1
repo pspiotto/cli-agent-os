@@ -36,10 +36,15 @@ $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("claude-os-banner-test-"
 $claudeDir = Join-Path $scratch '.claude'
 $bannerDir = Join-Path $claudeDir 'banner'
 $chainPath = Join-Path $bannerDir 'chain.txt'
+$agyChainPath = Join-Path $bannerDir 'agy-chain.txt'
 $configPath = Join-Path $bannerDir 'statusline.json'
 $settings = Join-Path $claudeDir 'settings.json'
+$agyCliDir = Join-Path $scratch '.gemini\antigravity-cli'
+$agySettings = Join-Path $agyCliDir 'settings.json'
+$agyPluginDir = Join-Path $scratch '.gemini\config\plugins\agent-os'
 
 $statusCommand = 'node "$HOME/.claude/banner/claude-os-statusline.js"'
+$agyStatusCommand = 'node %USERPROFILE%/.claude/banner/claude-os-statusline.js --agent agy'
 # A status line that belongs to the machine rather than to this repo. It has no
 # replacement here, so install chains it and uninstall gives it back.
 $foreign = 'bash C:/tools/machine-statusline.sh'
@@ -59,10 +64,13 @@ function Read-Text([string] $path) { return [System.IO.File]::ReadAllText($path)
 function Write-Text([string] $path, [string] $text) {
     [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
-function Read-Settings {
-    $raw = Read-Text $settings
+function Read-JsonFile([string] $path) {
+    $raw = Read-Text $path
     if ($PSVersionTable.PSVersion.Major -ge 6) { return $raw | ConvertFrom-Json -Depth 20 }
     return $raw | ConvertFrom-Json
+}
+function Read-Settings {
+    return Read-JsonFile $settings
 }
 function Has-Prop($obj, [string] $name) {
     if ($null -eq $obj) { return $false }
@@ -72,6 +80,8 @@ function Run-Install { & (Join-Path $here 'install-banner.ps1') -SkipProfiles | 
 function Run-Uninstall { & (Join-Path $here 'uninstall-banner.ps1') -SkipProfiles | Out-Null }
 function Reset-Home {
     if (Test-Path -LiteralPath $claudeDir) { Remove-Item -LiteralPath $claudeDir -Recurse -Force }
+    $geminiDir = Join-Path $scratch '.gemini'
+    if (Test-Path -LiteralPath $geminiDir) { Remove-Item -LiteralPath $geminiDir -Recurse -Force }
     New-Item -ItemType Directory -Path $claudeDir | Out-Null
 }
 
@@ -263,6 +273,96 @@ try {
     Write-Text $chainPath $superseded
     Run-Install
     Assert (-not (Test-Path -LiteralPath $chainPath)) 'stale superseded chain retired'
+
+    # --- 10. Antigravity CLI (agy) install, uninstall, chain and rendering ---
+    Write-Host "`n10. Antigravity CLI (agy) status line"
+    Reset-Home
+    Write-Text $settings '{"model":"opus"}'
+    Run-Install
+    Assert (-not (Test-Path -LiteralPath $agyCliDir)) 'agy skipped when ~/.gemini/antigravity-cli does not exist'
+
+    New-Item -ItemType Directory -Path $agyCliDir -Force | Out-Null
+    Write-Text $agySettings '{"agentMode":"accept-edits","colorScheme":"tokyo night"}'
+    Run-Install
+    $aObj = Read-JsonFile $agySettings
+    Assert (Has-Prop $aObj 'statusLine') 'agy statusLine key added'
+    Assert ([string] $aObj.statusLine.command -eq $agyStatusCommand) 'agy statusLine points at statusline with --agent agy'
+    Assert (([string] $aObj.statusLine.command).IndexOf('"') -lt 0) 'agy statusLine command has no double quotes (Go cmd /c escaping)'
+    Assert ([string] $aObj.colorScheme -eq 'tokyo night') 'agy sibling key survived'
+    Assert (-not (Test-Path -LiteralPath $agyChainPath)) 'no agy-chain.txt when there was nothing to adopt'
+
+    # Idempotent reinstall.
+    Run-Install
+    $aObj = Read-JsonFile $agySettings
+    Assert ([string] $aObj.statusLine.command -eq $agyStatusCommand) 'agy statusLine unchanged on reinstall'
+    Assert (-not (Test-Path -LiteralPath $agyChainPath)) 'reinstall does not chain ourselves for agy'
+
+    # Uninstall removes agy statusLine and keeps sibling keys.
+    Run-Uninstall
+    $aObj = Read-JsonFile $agySettings
+    Assert (-not (Has-Prop $aObj 'statusLine')) 'agy statusLine key removed on uninstall'
+    Assert ([string] $aObj.colorScheme -eq 'tokyo night') 'agy sibling key survived uninstall'
+
+    # Foreign agy statusLine is adopted into agy-chain.txt, chained, and restored on uninstall.
+    Reset-Home
+    Write-Text $settings '{"model":"opus"}'
+    New-Item -ItemType Directory -Path $agyCliDir -Force | Out-Null
+    Write-Text $agySettings '{"colorScheme":"tokyo night","statusLine":{"type":"command","command":"node -e \"process.stdin.resume();process.stdout.write(''AGY CHAIN'')\""}}'
+    Run-Install
+    $aObj = Read-JsonFile $agySettings
+    Assert ([string] $aObj.statusLine.command -eq $agyStatusCommand) 'foreign agy statusLine repointed'
+    Assert (Test-Path -LiteralPath $agyChainPath) 'agy-chain.txt written'
+    $agyCanary = Join-Path $bannerDir 'claude-os-statusline.js'
+    $agyChainedOut = ('{"product":"antigravity","model":{"display_name":"Gemini 4 Neon"}}' | & node $agyCanary --agent agy) -join "`n"
+    Assert ($agyChainedOut -match 'AGY CHAIN') 'agy chained output printed'
+    Assert ($agyChainedOut -notmatch 'Gemini 4 Neon') 'agy built-in segments dropped when chained'
+    Run-Uninstall
+    $aObj = Read-JsonFile $agySettings
+    Assert (Has-Prop $aObj 'statusLine') 'foreign agy statusLine key restored'
+    Assert ([string] $aObj.statusLine.command -match 'AGY CHAIN') 'foreign agy command restored'
+
+    # Rendering and canary for agy.
+    Reset-Home
+    Write-Text $settings '{"model":"opus","autoCompactWindow":200000}'
+    New-Item -ItemType Directory -Path $agyCliDir -Force | Out-Null
+    Write-Text $agySettings '{"agentMode":"accept-edits"}'
+    Run-Install
+    $agyCanary = Join-Path $bannerDir 'claude-os-statusline.js'
+    $agySample = Read-Text (Join-Path $here 'sample-agy-session.json')
+
+    # Plugin absent -> canary OFF even if Claude CLAUDE.md is loaded.
+    Write-Text (Join-Path $claudeDir 'CLAUDE.md') "<!-- claude-os:start -->`n# rules`n<!-- claude-os:end -->`n"
+    $agyOff = ($agySample | & node $agyCanary --agent agy) -join "`n"
+    Assert ($agyOff -match 'agent-os OFF') 'agy canary OFF when agy plugin folder is absent'
+
+    # Plugin present with non-empty AGENTS.md -> canary ON.
+    New-Item -ItemType Directory -Path (Join-Path $agyPluginDir 'rules') -Force | Out-Null
+    Write-Text (Join-Path $agyPluginDir 'plugin.json') '{"name":"agent-os"}'
+    Write-Text (Join-Path $agyPluginDir 'rules\AGENTS.md') "# rules`n"
+    $agyOn = ($agySample | & node $agyCanary --agent agy) -join "`n"
+    Assert ($agyOn -match 'agent-os on') 'agy canary ON when plugin.json and rules/AGENTS.md exist'
+    Assert ($agyOn -match 'Gemini 4 Neon \(High\)') 'agy model printed'
+    Assert ($agyOn -match '1\.5\.27') 'agy version printed'
+    Assert ($agyOn -match 'ctx:.*14%.*86%.*left/1048\.6k') 'agy context printed without Claude autoCompactWindow rescale'
+    Assert ($agyOn -match 'tokens: in:.*88\.2k.*out:.*6\.1k') 'agy tokens printed'
+    Assert ($agyOn -match '\$1\.42') 'agy cost.total_usd printed'
+    Assert ($agyOn -match '5h:.*33%.*7d:.*10%') 'agy gemini quota converted from remaining_fraction to used percent'
+    Assert ($agyOn -match '>> auto mode on') 'agy cycle_mode printed on footer'
+    Assert ($agyOn -match 'sandbox on') 'agy sandbox printed on footer'
+    Assert ($agyOn -match '3 background tasks') 'agy task_count printed on footer'
+    Assert ($agyOn -match '1 subagent') 'agy running subagent count printed on footer (completed excluded)'
+    Assert ($agyOn -match '2 artifacts') 'agy artifact_count printed on footer'
+
+    # 3p quota picked when agy runs a Claude model, disabled bucket skipped.
+    $agyClaudeModel = '{"product":"antigravity","model":{"id":"Claude Opus 5.5","display_name":"Claude Opus 5.5"},"quota":{"gemini-5h":{"remaining_fraction":0.1},"3p-5h":{"remaining_fraction":0.75},"3p-weekly":{"remaining_fraction":0.5,"disabled":true}}}'
+    $agy3p = ($agyClaudeModel | & node $agyCanary --agent agy) -join "`n"
+    Assert ($agy3p -match '5h:.*25%') 'agy selects 3p quota group for Claude model'
+    Assert ($agy3p -notmatch '7d:') 'agy skips disabled quota bucket'
+
+    # Unknown context_window_size (0) omits /0.
+    $agyZeroCtx = '{"product":"antigravity","context_window":{"used_percentage":10,"remaining_percentage":90,"context_window_size":0}}'
+    $agyZeroOut = ($agyZeroCtx | & node $agyCanary --agent agy) -join "`n"
+    Assert ($agyZeroOut -match 'left' -and $agyZeroOut -notmatch 'left/0') 'agy context omits /0 when context_window_size is 0'
 }
 finally {
     $env:USERPROFILE = $savedProfile

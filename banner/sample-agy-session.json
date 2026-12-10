@@ -1,0 +1,57 @@
+{
+  "cwd": "C:/GIT/agent-os",
+  "session_id": "12345678-abcd-ef01-2345-6789abcdef01",
+  "conversation_id": "12345678-abcd-ef01-2345-6789abcdef01",
+  "conversation_title": "agy-statusline",
+  "model": {
+    "id": "Gemini 4 Neon (High)",
+    "display_name": "Gemini 4 Neon (High)",
+    "effort": "high"
+  },
+  "workspace": {
+    "current_dir": "C:/GIT/agent-os",
+    "project_dir": "C:/GIT/agent-os"
+  },
+  "version": "1.5.27",
+  "context_window": {
+    "total_input_tokens": 88244,
+    "total_output_tokens": 6107,
+    "context_window_size": 1048576,
+    "used_percentage": 14.24,
+    "remaining_percentage": 85.76
+  },
+  "product": "antigravity",
+  "quota": {
+    "gemini-5h": {
+      "remaining_fraction": 0.67,
+      "reset_time": "2027-01-01T00:00:00Z",
+      "reset_in_seconds": 13320
+    },
+    "gemini-weekly": {
+      "remaining_fraction": 0.90,
+      "reset_time": "2027-01-05T00:00:00Z",
+      "reset_in_seconds": 579600
+    },
+    "3p-5h": {
+      "remaining_fraction": 1.0
+    },
+    "3p-weekly": {
+      "remaining_fraction": 1.0
+    }
+  },
+  "agent_state": "idle",
+  "cycle_mode": "auto",
+  "sandbox": { "enabled": true },
+  "subagents": [
+    { "name": "research", "role": "Codebase Researcher", "status": "running" },
+    { "name": "done", "role": "Helper", "status": "completed" }
+  ],
+  "artifact_count": 2,
+  "task_count": 3,
+  "terminal_width": 100,
+  "cost": {
+    "total_usd": 1.42,
+    "subagent_usd": 0.12,
+    "estimated": true
+  }
+}

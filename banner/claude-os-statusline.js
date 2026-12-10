@@ -1,16 +1,19 @@
-// claude-os: status line.
-// Claude Code runs this as the statusLine command and pipes session JSON on
-// stdin. Whatever it prints is shown in the bar at the bottom of the TUI.
+// claude-os: status line (Claude Code and Antigravity CLI).
+// Claude Code and agy run this as their statusLine command and pipe session
+// JSON on stdin. Whatever it prints is shown in the bar at the bottom of the
+// TUI. Pass `--agent agy` for Antigravity CLI (also auto-detected from
+// `product === "antigravity"`).
 //
-// The first segment is the canary: it reads ~/.claude/CLAUDE.md and checks
-// whether the block between <!-- claude-os:start --> and
-// <!-- claude-os:end --> holds any rules. Green "agent-os on" when it does,
-// red "agent-os OFF" when the block is empty or the markers are gone.
-// uninstall.ps1 empties the block and keeps the markers, so the markers alone
-// prove nothing. This tests the installed state, not whether a script ran, so
-// it flips when /disable-global-rules or /enable-global-rules is used. The
-// canary is never configurable: a status line that can hide whether the layer
-// is loaded is worth nothing.
+// The first segment is the canary: for Claude Code it reads ~/.claude/CLAUDE.md
+// and checks whether the block between <!-- claude-os:start --> and
+// <!-- claude-os:end --> holds any rules. For agy it checks that the generated
+// plugin ~/.gemini/config/plugins/agent-os/ has plugin.json and a non-empty
+// rules/AGENTS.md. Green "agent-os on" when loaded, red "agent-os OFF" when
+// emptied or removed. uninstall.ps1 empties the Claude block and removes the
+// agy plugin folder, so this tests the installed state, not whether a script
+// ran, and flips when /disable-global-rules or /enable-global-rules is used.
+// The canary is never configurable: a status line that can hide whether the
+// layer is loaded is worth nothing.
 //
 // Everything after it is a segment: the checkout's version (commit count and
 // date, red when origin/main is ahead; see version() below), then from the
@@ -54,8 +57,10 @@ const END = '<!-- claude-os:end -->';
 // is for tests, which point the script at a throwaway clone and banner dir.
 const REPO = process.env.AGENT_OS_STATUSLINE_REPO || 'C:/GIT/cli-agent-os';
 const BANNER_DIR = process.env.AGENT_OS_STATUSLINE_DIR || path.join(home, '.claude', 'banner');
-const CHAIN = path.join(BANNER_DIR, 'chain.txt');
 const CONFIG = path.join(BANNER_DIR, 'statusline.json');
+const agentArgIdx = process.argv.indexOf('--agent');
+const AGENT_ARG = agentArgIdx !== -1 ? String(process.argv[agentArgIdx + 1] || '').toLowerCase() : '';
+const chainPath = (isAgy) => path.join(BANNER_DIR, isAgy ? 'agy-chain.txt' : 'chain.txt');
 
 // The shipped default: model, context, tokens, cost and both rate limits, plus
 // the checkout version (key "sha", kept from when it showed the SHA so existing
@@ -99,17 +104,31 @@ const magenta = (s) => paint(35, s);
 const alert = (s) => `${ESC}31;1m${s}${ESC}0m`;
 const boldYellow = (s) => `${ESC}1m${ESC}33m${s}${ESC}0m`;
 const boldGreen = (s) => `${ESC}1m${ESC}32m${s}${ESC}0m`;
+const boldMagenta = (s) => `${ESC}1m${ESC}35m${s}${ESC}0m`;
 
 const SEP = dim(' | ');
 
 // On means the rules are actually in the file, not that the markers are.
-// uninstall.ps1 keeps the marker pair and empties what is between them, so a
-// presence test reads "on" for a machine that was just disabled. Test the
-// block's contents. A start marker with no end marker is a broken install,
-// not a loaded layer: say OFF and let the red segment prompt a reinstall.
-// The agent-os pair is the marker name a later release switches to; it is
-// accepted now so that switch cannot turn this canary red on any machine.
-function loaded() {
+// For Claude Code, uninstall.ps1 keeps the marker pair and empties what is
+// between them, so a presence test reads "on" for a machine that was just
+// disabled. Test the block's contents. A start marker with no end marker is a
+// broken install, not a loaded layer: say OFF and let the red segment prompt a
+// reinstall. The agent-os pair is the marker name a later release switches to;
+// it is accepted now so that switch cannot turn this canary red on any machine.
+// For agy, install.ps1 generates ~/.gemini/config/plugins/agent-os/ and
+// uninstall.ps1 removes the folder, so test for plugin.json and non-empty
+// rules/AGENTS.md.
+function loaded(isAgy) {
+  if (isAgy) {
+    const pluginDir = path.join(home, '.gemini', 'config', 'plugins', 'agent-os');
+    try {
+      if (!fs.existsSync(path.join(pluginDir, 'plugin.json'))) return false;
+      const rules = fs.readFileSync(path.join(pluginDir, 'rules', 'AGENTS.md'), 'utf8');
+      return rules.trim().length > 0;
+    } catch (err) {
+      return false;
+    }
+  }
   let text;
   try {
     text = fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8');
@@ -246,10 +265,10 @@ function maybeFetch() {
 // Run the status line this machine had before the banner took the key over,
 // feeding it the same stdin. Anything that goes wrong prints nothing: the
 // canary must survive a broken chain.
-function chained(stdin) {
+function chained(stdin, isAgy) {
   let cmd;
   try {
-    cmd = fs.readFileSync(CHAIN, 'utf8').trim();
+    cmd = fs.readFileSync(chainPath(isAgy), 'utf8').trim();
   } catch (err) {
     return '';
   }
@@ -369,6 +388,88 @@ function countdown(v) {
   return '\u21ba ' + mins + 'm';
 }
 
+// Antigravity CLI quota buckets: maps bucket IDs (e.g. gemini-5h,
+// gemini-weekly, 3p-5h, 3p-weekly) to { remaining_fraction, reset_time,
+// reset_in_seconds, disabled }. Converts remaining_fraction (0..1) into the
+// same "5h:33% (\u21ba 3h42m)" / "7d:10% (\u21ba 6d17h)" format Claude Code uses.
+function renderQuota(quota, modelId) {
+  if (!quota || typeof quota !== 'object') return [];
+  let entries = Object.entries(quota).filter(
+    ([, b]) => b && typeof b === 'object' && !b.disabled
+  );
+  if (entries.length === 0) return [];
+  const hasGemini = entries.some(([k]) => /^gemini-/i.test(k));
+  const has3p = entries.some(([k]) => /^3p-/i.test(k));
+  if (hasGemini && has3p) {
+    const want3p = /claude|gpt|opus|sonnet|haiku/i.test(modelId || '');
+    const filtered = entries.filter(([k]) => (want3p ? /^3p-/i.test(k) : /^gemini-/i.test(k)));
+    if (filtered.length > 0) entries = filtered;
+  }
+  const rank = (k) => {
+    if (/(^|-)5h$|five_hour/i.test(k)) return 0;
+    if (/(^|-)weekly$|7d|seven_day/i.test(k)) return 1;
+    return 2;
+  };
+  entries.sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  const out = [];
+  for (const [id, b] of entries) {
+    let used = null;
+    const rem = num(b.remaining_fraction);
+    if (rem !== null) {
+      used = Math.max(0, Math.min(100, (1 - rem) * 100));
+    } else {
+      used = num(b.used_percentage);
+    }
+    if (used === null) continue;
+    let label = id + ':';
+    if (/(^|-)5h$|five_hour/i.test(id)) label = '5h:';
+    else if (/(^|-)weekly$|7d|seven_day/i.test(id)) label = '7d:';
+    let cd = countdown(b.reset_time);
+    if (!cd) {
+      const sec = num(b.reset_in_seconds);
+      if (sec !== null && sec > 0) cd = countdown(Math.floor(Date.now() / 1000) + sec);
+    }
+    const color = pctColor(used);
+    out.push(dim(label) + color(pct(used)) + (cd ? ' ' + dim(cd) : ''));
+  }
+  return out;
+}
+
+// Antigravity CLI replaces its built-in status bar when statusLine is set
+// (unless stack_with_default is true), so surface mode, sandbox and running
+// tasks/subagents on a compact footer line mirroring Claude Code's bottom strip.
+function agyFooter(input) {
+  const parts = [];
+  const mode = str(input.cycle_mode).toLowerCase();
+  if (mode === 'auto') parts.push(yellow('>> auto mode on'));
+  else if (mode === 'accept-edits') parts.push(magenta('>> accept-edits on'));
+  else if (mode === 'plan') parts.push(cyan('>> plan mode on'));
+
+  if (get(input, ['sandbox', 'enabled']) === true) {
+    parts.push(dim('sandbox on'));
+  }
+
+  const tasks = num(input.task_count);
+  if (tasks !== null && tasks > 0) {
+    parts.push(cyan(tasks + (tasks === 1 ? ' background task' : ' background tasks')));
+  }
+
+  if (Array.isArray(input.subagents)) {
+    const running = input.subagents.filter((s) => s && s.status === 'running').length;
+    if (running > 0) {
+      parts.push(cyan(running + (running === 1 ? ' subagent' : ' subagents')));
+    }
+  }
+
+  const artifacts = num(input.artifact_count);
+  if (artifacts !== null && artifacts > 0) {
+    parts.push(dim(artifacts + (artifacts === 1 ? ' artifact' : ' artifacts')));
+  }
+
+  if (parts.length === 0) return '';
+  return parts.join(dim(' \u00b7 '));
+}
+
 // --- glm: Z.ai Coding Plan peak window -------------------------------------
 //
 // From docs.z.ai/devpack/notice/usage-revision (read 2026-10-07): peak is
@@ -476,11 +577,12 @@ try {
   // Bad JSON: same.
 }
 
+const isAgy = AGENT_ARG === 'agy' || str(input.product).toLowerCase() === 'antigravity';
 const cfg = readConfig();
-const tail = chained(raw);
+const tail = chained(raw, isAgy);
 
 const segs = [];
-segs.push(loaded() ? green('[#] agent-os on') : alert('[!] agent-os OFF'));
+segs.push(loaded(isAgy) ? green('[#] agent-os on') : alert('[!] agent-os OFF'));
 
 if (cfg.sha) {
   const v = version();
@@ -494,6 +596,7 @@ if (!tail) {
   const vim = str(get(input, ['vim', 'mode']));
   if (cfg.vim && vim === 'NORMAL') segs.push(boldYellow('[NORMAL]'));
   if (cfg.vim && vim === 'INSERT') segs.push(boldGreen('[INSERT]'));
+  if (cfg.vim && (vim === 'VISUAL' || vim === 'VISUAL LINE')) segs.push(boldMagenta('[' + vim + ']'));
 
   if (cfg.agent) {
     const name = str(get(input, ['agent', 'name']));
@@ -502,7 +605,7 @@ if (!tail) {
   }
 
   if (cfg.session) {
-    const name = str(input.session_name);
+    const name = str(input.session_name) || str(input.conversation_title);
     if (name) segs.push(cyan(name));
   }
 
@@ -544,18 +647,21 @@ if (!tail) {
     if (num(used) !== null) {
       let left = get(input, ['context_window', 'remaining_percentage']);
       let size = get(input, ['context_window', 'context_window_size']);
-      // The session JSON reports the model's full window; /autocompact writes a
-      // smaller one to settings.json, so rescale use against that.
-      const win = autoCompactWindow(str(get(input, ['model', 'id'])));
-      if (win && num(size) && win < num(size)) {
-        used = Math.min(100, (num(used) * num(size)) / win);
-        left = 100 - used;
-        size = win;
+      if (!isAgy) {
+        // The session JSON reports the model's full window; /autocompact writes a
+        // smaller one to settings.json, so rescale use against that.
+        const win = autoCompactWindow(str(get(input, ['model', 'id'])));
+        if (win && num(size) && win < num(size)) {
+          used = Math.min(100, (num(used) * num(size)) / win);
+          left = 100 - used;
+          size = win;
+        }
       }
       const color = pctColor(used);
+      const sizeNum = num(size);
       segs.push(
         dim('ctx:') + color(pct(used)) + dim(' used ') + color(pct(left)) +
-        dim(' left/' + fmtK(size))
+        dim(sizeNum && sizeNum > 0 ? ' left/' + fmtK(sizeNum) : ' left')
       );
     }
   }
@@ -571,7 +677,8 @@ if (!tail) {
   }
 
   if (cfg.cost) {
-    const usd = num(get(input, ['cost', 'total_cost_usd']));
+    const rawUsd = get(input, ['cost', 'total_cost_usd']);
+    const usd = num(rawUsd !== undefined ? rawUsd : get(input, ['cost', 'total_usd']));
     if (usd !== null) segs.push(green('$' + usd.toFixed(2)));
   }
 
@@ -583,13 +690,21 @@ if (!tail) {
       const cd = countdown(get(input, ['rate_limits', key, 'resets_at']));
       segs.push(dim(label) + color(pct(used)) + (cd ? ' ' + dim(cd) : ''));
     }
+    if (input.quota && typeof input.quota === 'object') {
+      const modelId = str(get(input, ['model', 'id'])) || str(get(input, ['model', 'display_name']));
+      for (const q of renderQuota(input.quota, modelId)) segs.push(q);
+    }
   }
 }
 
-let width = cfg.width || process.stdout.columns || num(process.env.COLUMNS) || FALLBACK_COLUMNS;
+let width = cfg.width || num(input.terminal_width) || process.stdout.columns || num(process.env.COLUMNS) || FALLBACK_COLUMNS;
 width -= MARGIN;
 if (width < 20) width = 20;
 
 const lines = wrapSegments(segs, width);
+if (!tail && isAgy) {
+  const footer = agyFooter(input);
+  if (footer) lines.push(footer);
+}
 if (tail) lines.push(tail);
 process.stdout.write(lines.join('\n') + '\n');

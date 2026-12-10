@@ -12,6 +12,8 @@
      statusLine command is the one we installed. If banner\chain.txt holds the
      command this machine had before, that command is restored; otherwise the
      key is removed. Other keys untouched. The old file is backed up first.
+     Does the same for %USERPROFILE%\.gemini\antigravity-cli\settings.json and
+     banner\agy-chain.txt when present.
   3. Deletes %USERPROFILE%\.claude\banner\.
 
   Everything here is regenerable from the repo, so deletion is safe. Backups
@@ -38,6 +40,9 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $summary = New-Object System.Collections.Generic.List[string]
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $statusCommand = 'node "$HOME/.claude/banner/claude-os-statusline.js"'
+$agySettingsPath = Join-Path $env:USERPROFILE '.gemini\antigravity-cli\settings.json'
+$agyChainPath = Join-Path $bannerDir 'agy-chain.txt'
+$agyStatusCommand = 'node %USERPROFILE%/.claude/banner/claude-os-statusline.js --agent agy'
 $blockRegex = '(?s)\r?\n?\r?\n?# claude-os:banner:start.*?# claude-os:banner:end\r?\n?'
 
 function Read-Text([string] $path) { return [System.IO.File]::ReadAllText($path) }
@@ -113,6 +118,38 @@ if (Test-Path -LiteralPath $settingsPath) {
     }
     else {
         $summary.Add("statusLine: none present")
+    }
+}
+
+# --- 2b. Antigravity CLI (agy) settings.json statusLine ---------------------
+if (Test-Path -LiteralPath $agySettingsPath) {
+    $aRaw = Read-Text $agySettingsPath
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $aObj = $aRaw | ConvertFrom-Json -Depth 20 }
+    else { $aObj = $aRaw | ConvertFrom-Json }
+    if ((Test-Prop $aObj 'statusLine') -and ($aObj.statusLine -isnot [bool])) {
+        $aCur = ''
+        if (Test-Prop $aObj.statusLine 'command') { $aCur = [string] $aObj.statusLine.command }
+        if ($aCur -eq $agyStatusCommand) {
+            $aPrev = ''
+            if (Test-Path -LiteralPath $agyChainPath) { $aPrev = (Read-Text $agyChainPath).Trim() }
+            if ($aPrev -ne '') {
+                $aObj.statusLine = [pscustomobject]@{ type = 'command'; command = $aPrev }
+            }
+            else {
+                $aObj.PSObject.Properties.Remove('statusLine')
+            }
+            Copy-Item -LiteralPath $agySettingsPath -Destination "$agySettingsPath.bak-$stamp" -Force
+            $summary.Add("backed up : $agySettingsPath -> $agySettingsPath.bak-$stamp")
+            Write-Text $agySettingsPath ($aObj | ConvertTo-Json -Depth 20)
+            if ($aPrev -ne '') { $summary.Add("agy status: previous command restored: $aPrev") }
+            else { $summary.Add("agy status: removed; other keys untouched") }
+        }
+        else {
+            $summary.Add("agy status: not ours, left alone: $aCur")
+        }
+    }
+    else {
+        $summary.Add("agy status: none present")
     }
 }
 

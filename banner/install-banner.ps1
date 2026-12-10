@@ -24,6 +24,9 @@
      the canary then prints on top and the recorded command runs underneath it
      with the same stdin, so nothing is lost. uninstall-banner.ps1 puts the
      recorded command back. The old file is backed up first.
+  4. When %USERPROFILE%\.gemini\antigravity-cli exists, wires the same status
+     line into its settings.json with `--agent agy` (adopting any existing
+     statusLine into banner\agy-chain.txt, backed up first).
 
 .PARAMETER SkipProfiles
   Skip step 2. The profile paths come from the Documents folder, which no
@@ -54,6 +57,13 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $startMarker = '# claude-os:banner:start'
 $endMarker = '# claude-os:banner:end'
 $statusCommand = 'node "$HOME/.claude/banner/claude-os-statusline.js"'
+$agyCliHome = Join-Path $env:USERPROFILE '.gemini\antigravity-cli'
+$agySettingsPath = Join-Path $agyCliHome 'settings.json'
+$agyChainPath = Join-Path $bannerDir 'agy-chain.txt'
+# No double quotes: agy (Go) invokes `cmd /c <command>` via syscall.EscapeArg,
+# which turns embedded `"` into `\"` so node sees literal quote characters in
+# the module path.
+$agyStatusCommand = 'node %USERPROFILE%/.claude/banner/claude-os-statusline.js --agent agy'
 
 # Seeded once into banner\statusline.json and never overwritten after that, so
 # a machine's /statusline choices survive every pull and reinstall. Keep in
@@ -305,8 +315,80 @@ else {
     $summary.Add("statusLine: settings.json created with statusLine only")
 }
 
+# --- 4. Antigravity CLI (agy) settings.json statusLine ----------------------
+if (Test-Path -LiteralPath $agyCliHome) {
+    if (Test-Path -LiteralPath $agySettingsPath) {
+        $aRaw = Read-Text $agySettingsPath
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $aObj = $aRaw | ConvertFrom-Json -Depth 20 }
+        else { $aObj = $aRaw | ConvertFrom-Json }
+
+        if ((Test-Prop $aObj 'statusLine') -and ($aObj.statusLine -isnot [bool])) {
+            $aCur = ''
+            if (Test-Prop $aObj.statusLine 'command') { $aCur = [string] $aObj.statusLine.command }
+            if ($aCur -eq $agyStatusCommand) {
+                if (Test-Path -LiteralPath $agyChainPath) {
+                    $aChained = (Read-Text $agyChainPath).Trim()
+                    $summary.Add("agy status: already ours, unchanged; still chaining $aChained")
+                }
+                else {
+                    $summary.Add("agy status: already ours, unchanged")
+                }
+            }
+            elseif ($aCur -eq '') {
+                $summary.Add("agy status: exists but has no command, left alone")
+            }
+            elseif ($aCur -like '*claude-os-statusline.js*') {
+                $aObj.statusLine = [pscustomobject]@{ type = 'command'; command = $agyStatusCommand }
+                Copy-Item -LiteralPath $agySettingsPath -Destination "$agySettingsPath.bak-$stamp" -Force
+                $summary.Add("backed up : $agySettingsPath -> $agySettingsPath.bak-$stamp")
+                Write-Text $agySettingsPath ($aObj | ConvertTo-Json -Depth 20)
+                $summary.Add("agy status: updated ours: $aCur -> $agyStatusCommand")
+            }
+            else {
+                Write-Text $agyChainPath ($aCur + "`r`n")
+                $aObj.statusLine = [pscustomobject]@{ type = 'command'; command = $agyStatusCommand }
+                Copy-Item -LiteralPath $agySettingsPath -Destination "$agySettingsPath.bak-$stamp" -Force
+                $summary.Add("backed up : $agySettingsPath -> $agySettingsPath.bak-$stamp")
+                Write-Text $agySettingsPath ($aObj | ConvertTo-Json -Depth 20)
+                $summary.Add("agy status: adopted; canary on top, chained below: $aCur")
+                $summary.Add("agy chain : recorded in $agyChainPath; uninstall restores it")
+            }
+        }
+        else {
+            if (Test-Path -LiteralPath $agyChainPath) {
+                Remove-Item -LiteralPath $agyChainPath -Force
+                $summary.Add("agy chain : stale $agyChainPath removed, nothing to chain")
+            }
+            $newVal = [pscustomobject]@{ type = 'command'; command = $agyStatusCommand }
+            if (Test-Prop $aObj 'statusLine') {
+                $aObj.statusLine = $newVal
+            }
+            else {
+                $aObj | Add-Member -NotePropertyName 'statusLine' -NotePropertyValue $newVal
+            }
+            Copy-Item -LiteralPath $agySettingsPath -Destination "$agySettingsPath.bak-$stamp" -Force
+            $summary.Add("backed up : $agySettingsPath -> $agySettingsPath.bak-$stamp")
+            Write-Text $agySettingsPath ($aObj | ConvertTo-Json -Depth 20)
+            $summary.Add("agy status: added; other keys untouched")
+        }
+    }
+    else {
+        if (Test-Path -LiteralPath $agyChainPath) {
+            Remove-Item -LiteralPath $agyChainPath -Force
+            $summary.Add("agy chain : stale $agyChainPath removed, nothing to chain")
+        }
+        Write-Text $agySettingsPath (([pscustomobject]@{
+            statusLine = [pscustomobject]@{ type = 'command'; command = $agyStatusCommand }
+        }) | ConvertTo-Json -Depth 20)
+        $summary.Add("agy status: settings.json created with statusLine only")
+    }
+}
+else {
+    $summary.Add("agy status: skipped (no ~/.gemini/antigravity-cli)")
+}
+
 Write-Host "Summary"
 foreach ($line in $summary) { Write-Host "  $line" }
 Write-Host ""
 Write-Host "Open a new PowerShell window or wmux pane and run 'claude' to see the banner."
-Write-Host "The status line appears in new Claude Code sessions."
+Write-Host "The status line appears in new Claude Code and agy sessions."

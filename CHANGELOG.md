@@ -4,6 +4,10 @@ One line per promoted rule or behavior change: `- <date> | <machine> | <what cha
 Newest first. No person, project, host or employer names; those belong in the
 owner's overlay changelog.
 
+## 2026-12-09
+
+- 2026-12-09 | home server | `banner/claude-os-statusline.js` now supports Antigravity CLI (`--agent agy` or `product === "antigravity"`): agy plugin canary (`~/.gemini/config/plugins/agent-os/rules/AGENTS.md`), `cost.total_usd`, `quota` buckets (`gemini-5h`/`gemini-weekly`/`3p-*` converted from `remaining_fraction` to used %), `conversation_title`, `terminal_width` wrapping, and a compact footer line for `cycle_mode`, `sandbox`, background tasks, running subagents, and artifacts. `banner/install-banner.ps1` and `uninstall-banner.ps1` wire/unwire `~/.gemini/antigravity-cli/settings.json` (unquoted command to avoid Go `cmd /c` quote escaping, with `agy-chain.txt` adoption) when that folder exists. `install-banner.test.ps1`: 85 passed, 0 failed on PowerShell 5.1 and 7.
+
 ## 2026-11-22
 
 - 2026-11-22 | home server | RULES.md Files: the git root holds main checkouts only; worktrees go in `<git root>/_wt/<repo>/<name>` (moved with `git worktree move`, removed once merged), briefs and cycle output in `<git root>/_briefs/<date>-<topic>/`, kept release builds in `<git root>/_releases/<repo>/<version>/`. The git root on one machine had grown to 33 worktrees and about 40 brief folders sitting beside the repos.
