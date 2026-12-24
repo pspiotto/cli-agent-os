@@ -648,11 +648,16 @@ if (!tail) {
       let left = get(input, ['context_window', 'remaining_percentage']);
       let size = get(input, ['context_window', 'context_window_size']);
       if (!isAgy) {
-        // The session JSON reports the model's full window; /autocompact writes a
-        // smaller one to settings.json, so rescale use against that.
+        // /autocompact writes a window smaller than the model's to settings.json. Measure
+        // against it from current_usage tokens, never by rescaling used_percentage: Claude Code
+        // 2.1.35x already reports that against the autocompact window, so rescaling it again
+        // pinned the line at 100% (seen 2026-12-24: 122k tokens, used_percentage 24 of 500k).
         const win = autoCompactWindow(str(get(input, ['model', 'id'])));
-        if (win && num(size) && win < num(size)) {
-          used = Math.min(100, (num(used) * num(size)) / win);
+        const cu = get(input, ['context_window', 'current_usage']) || {};
+        const tokens = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
+          .reduce((t, k) => t + (num(cu[k]) || 0), 0);
+        if (win && num(size) && win < num(size) && tokens > 0) {
+          used = Math.min(100, (tokens * 100) / win);
           left = 100 - used;
           size = win;
         }
